@@ -219,6 +219,10 @@ select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(4
 .ttime{font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums;min-width:42px;text-align:left;padding-top:1px}
 [data-phase="done"] .ttext{color:#8d949b;text-decoration:line-through;text-decoration-color:#c9cfd4}
 .empty{font-size:12.5px;color:var(--muted);padding:10px 0;line-height:1.6}
+.tgpill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;border-radius:10px;padding:6px 9px;font:inherit;font-size:11.5px;font-weight:650;color:var(--muted);cursor:pointer;line-height:1;box-shadow:var(--shadow)}
+.tgpill i{width:7px;height:7px;border-radius:50%;background:#c9cfd4;display:inline-block;transition:background .2s}
+.tgpill[data-on="1"]{color:#2f6249;border-color:#cfe2d7}
+.tgpill[data-on="1"] i{background:#3f9d6d;box-shadow:0 0 0 3px rgba(63,157,109,.15)}
 </style>
 </head>
 <body>
@@ -240,6 +244,7 @@ select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(4
         <div class="stat"><i class="dot done"></i><b id="c-done">0</b><span data-i18n="done">خلص</span></div>
         <div class="stat"><i class="dot free"></i><b id="c-free">0</b><span data-i18n="free">فاضي</span></div>
       </div>
+      <button type="button" class="tgpill" id="tgpill" data-on="0" title="Telegram"><i></i><span id="tgtxt">تيليجرام</span></button>
       <div class="lang" role="group" aria-label="Language">
         <button type="button" data-lang="ar" aria-pressed="true">ع</button>
         <button type="button" data-lang="en" aria-pressed="false">EN</button>
@@ -320,7 +325,11 @@ select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(4
       log:"اللوج", clear:"مسح المخلص", maestro:"المايسترو",
       empty:"مفيش تاسكات لسه. اكتب أول واحد وشوفه وهو ماشي على المكتب.",
       toast:"التاسك راح لـ {desk}", unsure:"مفيش كلمة واضحة — راح لـ {desk}", queued:"في الطابور",
-      pWait:"مستني", pWork:"شغال", pDone:"خلص"
+      pWait:"مستني", pWork:"شغال", pDone:"خلص",
+      tgOff:"تيليجرام", tgOn:"تيليجرام متصل", tgTag:"تيليجرام",
+      tgFrom:"من تيليجرام — {desk}",
+      tgHint:"افتح {bot} وابعت /start عشان تربط المكتب بالبوت.",
+      tgOff2:"المكتب اتفصل من تيليجرام"
     },
     en:{
       title:"Work Room", sub:"Every project on one floor",
@@ -331,7 +340,11 @@ select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(4
       log:"Log", clear:"Clear finished", maestro:"Maestro",
       empty:"No tasks yet. Send the first one and watch it cross the room.",
       toast:"Sent to {desk}", unsure:"No clear match, so it went to {desk}", queued:"queued",
-      pWait:"Waiting", pWork:"Working", pDone:"Done"
+      pWait:"Waiting", pWork:"Working", pDone:"Done",
+      tgOff:"Telegram", tgOn:"Telegram on", tgTag:"Telegram",
+      tgFrom:"From Telegram — {desk}",
+      tgHint:"Open {bot} and send /start to link the board.",
+      tgOff2:"Board unlinked from Telegram"
     }
   };
 
@@ -350,6 +363,13 @@ select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(4
   var tasks = [];
   var deskMap = {};
   var lastSig = "";
+
+  /* ---------------- telegram bridge (opt-in) ---------------- */
+  var BRIDGE_URL = "https://workroom-bridge.channel-x.workers.dev";
+  var BOT = "";
+  var BKEY = "workroom.bridge.v1";
+  var bridge = null;
+  var reported = {};
 
   /* ---------------- arabic-aware matching ---------------- */
   function norm(s){
@@ -480,6 +500,7 @@ select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(4
     var auto = deskSel.querySelector('option[value="auto"]');
     if(auto) auto.textContent = T.auto;
 
+    if(typeof bridgeRender === "function") bridgeRender();
     lastSig = "";
     renderList();
     try{ localStorage.setItem(LANGKEY, l); }catch(e){}
@@ -489,7 +510,7 @@ select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(4
   function save(){
     try{
       var keep = tasks.slice(-MAXKEEP).map(function(t){
-        return {id:t.id, text:t.text, desk:t.desk, dur:t.dur, t0:t.t0};
+        return {id:t.id, text:t.text, desk:t.desk, dur:t.dur, t0:t.t0, tg:t.tg ? 1 : 0};
       });
       localStorage.setItem(STORE, JSON.stringify(keep));
     }catch(e){}
@@ -504,7 +525,7 @@ select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(4
           tasks = arr.filter(function(t){
             return t && t.id && typeof t.t0 === "number" && deskMap[t.desk] && typeof t.text === "string";
           }).map(function(t){
-            return {id:t.id, text:t.text, desk:t.desk, dur:Math.max(15000,t.dur||60000), t0:t.t0};
+            return {id:t.id, text:t.text, desk:t.desk, dur:Math.max(15000,t.dur||60000), t0:t.t0, tg:t.tg ? 1 : 0};
           });
         }
       }
@@ -608,6 +629,14 @@ select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(4
       var nm = document.createElement("span");
       nm.textContent = desk ? desk.name : "";
       meta.appendChild(badge); meta.appendChild(nm);
+      if(t.tg){
+        var tgb = document.createElement("span");
+        tgb.className = "badge";
+        tgb.style.background = "#eef1f6";
+        tgb.style.color = "#3d5a80";
+        tgb.textContent = T.tgTag;
+        meta.appendChild(tgb);
+      }
       main.appendChild(txt); main.appendChild(meta);
 
       var time = document.createElement("div");
@@ -661,6 +690,7 @@ select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(4
     tasks.forEach(function(t){
       var elapsed = now - t.t0;
       t.phase = elapsed < 0 ? "wait" : (elapsed < WAIT ? "wait" : (elapsed < WAIT + t.dur ? "work" : "done"));
+      if(t.tg && t.phase === "done" && !reported[t.id]){ reported[t.id] = 1; bridgeDone(t.id); }
       if(t.phase === "work") work++;
       else if(t.phase === "wait") wait++;
       else done++;
@@ -708,6 +738,72 @@ select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(4
     });
   }
 
+  /* ---------------- bridge runtime ---------------- */
+  function bridgeRender(on){
+    var el = $("tgpill");
+    if(!el) return;
+    var live = (typeof on === "boolean") ? on : !!(bridge && bridge.token);
+    el.setAttribute("data-on", live ? "1" : "0");
+    var t = $("tgtxt");
+    if(t) t.textContent = live ? T.tgOn : T.tgOff;
+  }
+
+  function bridgeDone(id){
+    if(!bridge || !bridge.url || !bridge.token) return;
+    try{
+      fetch(bridge.url + "/board/" + encodeURIComponent(bridge.token) + "/done", {
+        method:"POST",
+        headers:{"content-type":"application/json"},
+        body: JSON.stringify({id:id})
+      }).catch(function(){});
+    }catch(e){}
+  }
+
+  function bridgePoll(){
+    if(!bridge || !bridge.url || !bridge.token) return;
+    if(!navigator.onLine) return;
+    var url = bridge.url + "/board/" + encodeURIComponent(bridge.token);
+    fetch(url, {cache:"no-store"}).then(function(r){ return r.ok ? r.json() : null; }).then(function(j){
+      if(!j || !j.tasks){ bridgeRender(false); return; }
+      bridgeRender(true);
+      if(j.bot) BOT = j.bot;
+      var fresh = [], changed = false;
+      j.tasks.forEach(function(t){
+        if(!deskMap[t.desk]) return;
+        for(var i=0;i<tasks.length;i++) if(tasks[i].id === t.id) return;
+        tasks.push({id:t.id, text:t.text, desk:t.desk, dur:Math.max(15000, t.dur || 60000), t0:t.t0, tg:1});
+        fresh.push(t);
+        changed = true;
+      });
+      if(changed){
+        tasks.sort(function(a,b){ return a.t0 - b.t0; });
+        save(); lastSig = ""; tick();
+        if(fresh.length){
+          var last = fresh[fresh.length-1];
+          var d = DESKS.filter(function(x){ return x.id === last.desk; })[0];
+          toast(T.tgFrom.replace("{desk}", d ? d.name : ""));
+        }
+      }
+    }).catch(function(){ bridgeRender(false); });
+  }
+
+  function bridgeInit(){
+    try{
+      var raw = localStorage.getItem(BKEY);
+      if(raw){ var b = JSON.parse(raw); if(b && b.token) bridge = {url: b.url || BRIDGE_URL, token: b.token}; }
+    }catch(e){ bridge = null; }
+    var m = (location.hash || "").match(/tg=([A-Za-z0-9]{10,40})/);
+    if(m){
+      bridge = {url: BRIDGE_URL, token: m[1]};
+      try{ localStorage.setItem(BKEY, JSON.stringify(bridge)); }catch(e){}
+      try{ history.replaceState(null, "", location.pathname + location.search); }catch(e){ location.hash = ""; }
+      setTimeout(function(){ toast(lang === "ar" ? "المكتب اتوصل بتيليجرام ✅" : "Board linked to Telegram"); }, 700);
+    }
+    bridgeRender();
+    bridgePoll();
+    setInterval(bridgePoll, 12000);
+  }
+
   /* ---------------- wire up ---------------- */
   $("send").addEventListener("click", send);
   taskEl.addEventListener("keydown", function(ev){
@@ -720,6 +816,18 @@ select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(4
   Array.prototype.forEach.call(document.querySelectorAll(".lang button"), function(b){
     b.addEventListener("click", function(){ applyLang(b.getAttribute("data-lang")); });
   });
+  $("tgpill").addEventListener("click", function(){
+    if(bridge && bridge.token){
+      if(window.confirm(lang === "ar" ? "أفصل المكتب عن تيليجرام؟" : "Unlink the board from Telegram?")){
+        bridge = null;
+        try{ localStorage.removeItem(BKEY); }catch(e){}
+        bridgeRender(false);
+        toast(T.tgOff2);
+      }
+    }else{
+      toast(T.tgHint.replace("{bot}", BOT ? ("@" + BOT) : (lang === "ar" ? "البوت" : "the bot")));
+    }
+  });
 
   var now0 = new Date(), ck = document.querySelector(".clock");
   ck.style.setProperty("--mh", (now0.getMinutes() * 6) + "deg");
@@ -727,6 +835,7 @@ select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(4
 
   load();
   applyLang(lang);
+  bridgeInit();
   tick();
   setInterval(tick, 300);
 
