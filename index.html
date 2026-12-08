@@ -762,7 +762,7 @@ select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(4
   function bridgePoll(){
     if(!bridge || !bridge.url || !bridge.token) return;
     if(!navigator.onLine) return;
-    var url = bridge.url + "/board/" + encodeURIComponent(bridge.token);
+    var url = bridge.url + "/board/" + encodeURIComponent(bridge.token) + "?_=" + Date.now();
     fetch(url, {cache:"no-store"}).then(function(r){ return r.ok ? r.json() : null; }).then(function(j){
       if(!j || !j.tasks){ bridgeRender(false); return; }
       bridgeRender(true);
