@@ -767,6 +767,10 @@ select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(4
       if(!j || !j.tasks){ bridgeRender(false); return; }
       bridgeRender(true);
       if(j.bot) BOT = j.bot;
+      if(j.token && j.token !== bridge.token){
+        bridge.token = j.token;
+        try{ localStorage.setItem(BKEY, JSON.stringify(bridge)); }catch(e){}
+      }
       var fresh = [], changed = false;
       j.tasks.forEach(function(t){
         if(!deskMap[t.desk]) return;
@@ -785,6 +789,24 @@ select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(4
         }
       }
     }).catch(function(){ bridgeRender(false); });
+  }
+
+  function bridgeConnect(code){
+    code = String(code || "").trim();
+    if(code.length < 8) return;
+    fetch(BRIDGE_URL + "/board/" + encodeURIComponent(code), {cache:"no-store"}).then(function(r){
+      return r.ok ? r.json() : null;
+    }).then(function(j){
+      if(!j || !j.token){
+        toast(lang === "ar" ? "الكود مش مظبوط" : "That code did not work");
+        return;
+      }
+      bridge = {url: BRIDGE_URL, token: j.token};
+      try{ localStorage.setItem(BKEY, JSON.stringify(bridge)); }catch(e){}
+      bridgeRender(true);
+      toast(lang === "ar" ? "المكتب اتوصل بتيليجرام ✅" : "Board linked to Telegram");
+      bridgePoll();
+    }).catch(function(){ toast(lang === "ar" ? "مش قادر أوصل" : "Could not reach the bridge"); });
   }
 
   function bridgeInit(){
@@ -825,7 +847,8 @@ select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(4
         toast(T.tgOff2);
       }
     }else{
-      toast(T.tgHint.replace("{bot}", BOT ? ("@" + BOT) : (lang === "ar" ? "البوت" : "the bot")));
+      var code = window.prompt(T.tgHint.replace("{bot}", BOT ? ("@" + BOT) : (lang === "ar" ? "البوت" : "the bot")));
+      if(code) bridgeConnect(code);
     }
   });
 
