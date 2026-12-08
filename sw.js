@@ -1,5 +1,5 @@
 /* Work Room — offline shell */
-var CACHE = "workroom-v1";
+var CACHE = "workroom-v2";
 var ASSETS = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./icon-maskable.png"];
 
 self.addEventListener("install", function(e){
